@@ -1,0 +1,198 @@
+								=======   IIB.TBL_SIEBEL_ORDERS     ================
+
+
+1.Verify Directory & it's physical location
+=========================================== 
+
+ select directory_path from dba_directories where directory_name=upper('sajjad');
+
+
+/archived/purging_table_2025
+
+
+2.Verify free space on the given directiory
+==========================================
+
+ df -g /archived
+
+bash-4.2$  df -g /archived
+Filesystem    GB blocks      Free %Used    Iused %Iused Mounted on
+/dev/fslv04     4090.00   2184.74   47%       82     1% /archived
+
+
+
+
+
+3.Export table
+==============
+
+nohup expdp userid="'/ as sysdba'" filesize=100G directory=sajjad parallel=5  dumpfile=TBL_SIEBEL_ORDERS_04122025_%U.dmp logfile=TBL_SIEBEL_ORDERS_04122025.log tables=IIB.TBL_SIEBEL_ORDERS cluster=N &
+
+
+
+4.Get Tablespace Size
+======================
+
+set lines 300
+set pagesize 999
+set colsep |
+set linesize 100 pages 100 trimspool on numwidth 14 
+col tablespace_name format a25
+SELECT tablespace_name,round(max(tablespace_size*8192/1024/1024/1024),1) TOTAL_GB, round(max(used_space*8192/1024/1024/1024),1) USED_GB, 
+round(max((tablespace_size-used_space)*8192/1024/1024/1024),1) FREE_GB, round(max(used_percent),1) PCT_USED FROM dba_tablespace_usage_metrics where tablespace_name='TBS_IIB' 
+having round(max(used_percent),1) > 70  GROUP BY tablespace_name;
+
+
+TABLESPACE_NAME          |      TOTAL_GB|       USED_GB|       FREE_GB|      PCT_USED
+-------------------------|--------------|--------------|--------------|--------------
+TBS_IIB                  |       10329.5|        10049.7|        279.8|         97.3 
+
+
+			
+
+5. ** Get Partition count
+  ======================
+
+select count(*) from all_tab_partitions where table_name='TBL_SIEBEL_ORDERS' and table_owner='IIB';
+33
+
+
+
+6 .Get Count of Invalid Objects
+ ==============================
+
+select count(*) from dba_objects where status<>'VALID';
+16
+
+select * from dba_objects where status<>'VALID';
+
+SYSTEM	LOGMNR$COL_GG_TABF_PUBLIC
+SYSTEM	LOGMNR$SEQ_GG_TABF_PUBLIC
+SYSTEM	LOGMNR$KEY_GG_TABF_PUBLIC
+SYSTEM	DEF$_PROPAGATOR_TRIG
+IIBPTCL	PKG_PROC_BULK
+IIB	PKG_PROC_BULK
+IIB	BULKREPORTSYN
+IIB_BULK	PKG_BULK_RS_PROV_BKP19092020
+IIBPTCL	PROC_PROMO_DATA_GATHERING_NEW
+IIBPTCL	OSM_KPI_REPORT
+IIBPTCL	ORDERSSTATS
+IIB_BULK	L1_TOSPOS_REQUEUE
+IIB	PKG_BULK_XDSL_CONV
+
+
+
+
+ select count(*) from dba_INDEXES where status<>'VALID';
+97
+
+select * from dba_INDEXES where status<>'VALID';
+
+
+7 .Disconnect DR
+================
+
+ ALTER DATABASE RECOVER MANAGED STANDBY DATABASE CANCEL;
+
+
+
+select sysdate as current_date,max(insert_date),min(insert_date) from iib.TBL_SIEBEL_ORDERS;
+
+CURRENT_DATE
+------------             MAX(INSERT_DATE)                 MIN(INSERT_DATE)
+   
+04/12/2025 11:26:17 am	04/12/2025 11:26:13.000000 AM	27/04/2025 12:00:08.000000 AM
+
+
+8.Remove Partitions
+===================
+
+select 'ALTER TABLE ' || table_owner||'.'|| table_NAME||' '||'DROP PARTITION '|| PARTITION_NAME||' UPDATE INDEXES;' , high_value FROM all_tab_partitions
+WHERE table_name in  ('TBL_SIEBEL_ORDERS') and table_owner='IIB'
+AND high_value < TRUNC(SYSDATE-180);
+
+
+partitions to be deleted : (  using Toad )
+---------------------------
+
+
+
+Name	Position	High Value	Tablespace	Compression	Num Rows	Blocks	Empty Blocks	Avg Space	Last Analyzed
+SYS_P43662	2	TIMESTAMP' 2025-05-03 23:59:59'	TBS_IIB	DISABLED	102,373	3,142			08/10/2025 12:08:15 am
+
+
+to 
+
+
+Name	Position	High Value	Tablespace	Compression	Num Rows	Blocks	Empty Blocks	Avg Space	Last Analyzed
+
+SYS_P43861	10	TIMESTAMP' 2025-06-28 23:59:59'	TBS_IIB	DISABLED	71,256	2,134			08/10/2025 12:08:18 am
+
+
+
+
+9.App team Verify
+=================
+
+
+Verify invalid object count
+
+
+10 Rebuild index :
+   ============
+
+
+alter index IIB.IDX_COMP_REV rebuild online parallel 4; 
+alter index IIB.IDX_ID rebuild online parallel 4; 
+alter index IIB.IDX_TSO_OD rebuild online parallel 4; 
+alter index IIB.IDX_TSO_OSR rebuild online parallel 4;
+
+
+
+11.Gather Stats
+ ============== : 
+
+select LAST_ANALYZED,STATTYPE_LOCKED,table_name from dba_tab_statistics where owner='IIB' and stale_stats ='YES';
+
+
+
+BEGIN
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname => 'IIB',
+    tabname => 'TBL_SIEBEL_ORDERS',
+    estimate_percent => dbms_stats.auto_sample_size,
+    cascade => TRUE
+  );
+END;
+
+/
+
+
+
+
+
+tablespace Size :
+===============
+
+set lines 300
+set pagesize 999
+set colsep |
+set linesize 100 pages 100 trimspool on numwidth 14 
+col tablespace_name format a25
+SELECT tablespace_name,round(max(tablespace_size*8192/1024/1024/1024),1) TOTAL_GB, round(max(used_space*8192/1024/1024/1024),1) USED_GB, 
+round(max((tablespace_size-used_space)*8192/1024/1024/1024),1) FREE_GB, round(max(used_percent),1) PCT_USED FROM dba_tablespace_usage_metrics where tablespace_name='TBS_IIB' 
+having round(max(used_percent),1) > 70  GROUP BY tablespace_name;
+
+
+TABLESPACE_NAME          |      TOTAL_GB|       USED_GB|       FREE_GB|      PCT_USED
+-------------------------|--------------|--------------|--------------|--------------
+TBS_IIB                  |        9580.5|        9086  |        893.8|          91.3
+
+			
+
+
+select sysdate as current_date,max(insert_date),min(insert_date) from iib.TBL_SIEBEL_ORDERS;
+
+
+
+05/12/2025 12:16:21 am	05/12/2025 12:16:19.000000 AM	29/06/2025 12:00:13.000000 AM
